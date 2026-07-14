@@ -1,7 +1,7 @@
 "use client"
 
 import { Moon, Sun } from "lucide-react"
-import { useLayoutEffect, useState } from "react"
+import { useEffect } from "react"
 
 import { Button } from "@/components/ui/button"
 
@@ -10,21 +10,14 @@ type ThemeMode = "light" | "dark"
 const storageKey = "wtr-theme"
 
 export function ThemeToggle() {
-  const [theme, setTheme] = useState<ThemeMode>(getInitialTheme)
-
-  useLayoutEffect(() => {
-    applyTheme(theme)
-  }, [theme])
+  useEffect(() => {
+    applyTheme(getBrowserTheme())
+  }, [])
 
   function handleToggle() {
-    setTheme((currentTheme) => {
-      const nextTheme = currentTheme === "dark" ? "light" : "dark"
-
-      applyTheme(nextTheme)
-      window.localStorage.setItem(storageKey, nextTheme)
-
-      return nextTheme
-    })
+    const nextTheme = document.documentElement.classList.contains("dark") ? "light" : "dark"
+    applyTheme(nextTheme)
+    window.localStorage.setItem(storageKey, nextTheme)
   }
 
   return (
@@ -33,9 +26,10 @@ export function ThemeToggle() {
       variant="outline"
       size="icon"
       onClick={handleToggle}
-      aria-label={theme === "dark" ? "切换浅色模式" : "切换深色模式"}
+      aria-label="切换明暗主题"
     >
-      {theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
+      <Sun className="hidden size-4 dark:block" />
+      <Moon className="size-4 dark:hidden" />
     </Button>
   )
 }
@@ -44,11 +38,7 @@ function applyTheme(theme: ThemeMode) {
   document.documentElement.classList.toggle("dark", theme === "dark")
 }
 
-function getInitialTheme(): ThemeMode {
-  if (typeof window === "undefined") {
-    return "light"
-  }
-
+function getBrowserTheme(): ThemeMode {
   const storedTheme = window.localStorage.getItem(storageKey)
 
   if (storedTheme === "dark" || storedTheme === "light") {
