@@ -2,14 +2,11 @@
 
 import { useEffect, useRef, useState } from "react"
 
-import {
-  generateIdentity, importIdentity, publicKeyFile,
-  type AuthorProfile, type WatermarkIdentity,
-} from "@/lib/proof/identity"
 import { defaultWatermarkSettings } from "@/lib/watermark/defaults"
 import { readImageMetadata } from "@/lib/watermark/placement"
 import { renderWatermarkedImage } from "@/lib/watermark/render"
-import type { ImageJob, MarkerOverride, WatermarkSettings } from "@/lib/watermark/types"
+import { parseStampFile } from "@/lib/watermark/stamp"
+import type { ImageJob, MarkerOverride, StampAsset, WatermarkSettings } from "@/lib/watermark/types"
 
 const SUPPORTED_TYPES = new Set(["image/png", "image/jpeg", "image/webp"])
 const DOWNLOAD_INTERVAL_MS = 160
@@ -28,14 +25,40 @@ function useJobStore() {
 function useRunControl() {
   const [isProcessing, setIsProcessing] = useState(false)
   const runRef = useRef(0)
-  const abortRef = useRef<AbortController | undefined>(undefined)
   const cancel = () => {
     runRef.current += 1
-    abortRef.current?.abort()
-    abortRef.current = undefined
     setIsProcessing(false)
   }
-  return { isProcessing, setIsProcessing, runRef, abortRef, cancel }
+  return { isProcessing, setIsProcessing, runRef, cancel }
+}
+
+function useStampState() {
+  const [stamp, setStamp] = useState<StampAsset>()
+  const [error, setError] = useState<string>()
+  const stampRef = useRef<StampAsset | undefined>(undefined)
+  const requestRef = useRef(0)
+  const replace = (next?: StampAsset) => {
+    if (stampRef.current) URL.revokeObjectURL(stampRef.current.previewUrl)
+    stampRef.current = next
+    setStamp(next)
+  }
+  const clear = () => { requestRef.current += 1; replace(); setError(undefined) }
+  const load = async (file?: File) => {
+    const requestId = ++requestRef.current
+    replace()
+    setError(undefined)
+    if (!file) return
+    try {
+      const parsed = await parseStampFile(file)
+      if (requestId !== requestRef.current) return
+      const previewUrl = URL.createObjectURL(parsed.blob)
+      replace({ ...parsed, previewUrl })
+    } catch (caught) {
+      if (requestId === requestRef.current) setError(errorMessage(caught))
+    }
+  }
+  useEffect(() => () => { if (stampRef.current) URL.revokeObjectURL(stampRef.current.previewUrl) }, [])
+  return { stamp, error, load, clear }
 }
 
 function useFileSelection(store: ReturnType<typeof useJobStore>) {
@@ -63,96 +86,61 @@ function useJobMutations(input: Readonly<{
   run: ReturnType<typeof useRunControl>
   setSettings: (settings: WatermarkSettings) => void
 }>) {
-  const clear = () => {
-    input.run.cancel()
-    revokeJobs(input.store.jobsRef.current)
-    input.store.setJobs([])
-    input.store.setSelectedId(undefined)
-    input.store.setMessage(undefined)
-  }
-  const changeSettings = (settings: WatermarkSettings) => {
+  const invalidate = () => {
     input.run.cancel()
     revokeOutputs(input.store.jobsRef.current)
-    input.setSettings(settings)
     input.store.setJobs((jobs) => jobs.map(resetJobOutput))
   }
+  const clear = () => {
+    input.run.cancel(); revokeJobs(input.store.jobsRef.current)
+    input.store.setJobs([]); input.store.setSelectedId(undefined); input.store.setMessage(undefined)
+  }
+  const changeSettings = (settings: WatermarkSettings) => { invalidate(); input.setSettings(settings) }
   const changeOverride = (id: string, override?: MarkerOverride) => {
     input.run.cancel()
     const current = input.store.jobsRef.current.find((job) => job.id === id)
     if (current) revokeOutputs([current])
     input.store.setJobs((jobs) => updateJob(jobs, id, { ...clearOutputPatch(), markerOverride: override }))
   }
-  return { clear, changeSettings, changeOverride }
-}
-
-function useIdentityState(setMessage: (message?: string) => void) {
-  const [identity, setIdentity] = useState<WatermarkIdentity>()
-  const [profileDraft, setProfileDraft] = useState<AuthorProfile>({ creator: "", email: "" })
-  const generate = async () => {
-    try {
-      const value = await generateIdentity(profileDraft)
-      setIdentity(value.identity)
-      downloadJson(value.privateFile, "wtr-private-key.json")
-      setMessage("密钥对已生成。私钥只保存在刚下载的文件中；公钥可通过“导出公钥”单独下载。")
-    } catch (error) { setMessage(errorMessage(error)) }
-  }
-  const importPrivate = async (file: File) => {
-    try {
-      const imported = await importIdentity(await file.text())
-      setIdentity(imported)
-      setProfileDraft(imported.profile)
-      setMessage("作者私钥已载入。")
-    } catch (error) { setMessage(errorMessage(error)) }
-  }
-  const exportPublic = () => {
-    if (!identity) throw new Error("尚未载入作者私钥。")
-    downloadJson(publicKeyFile(identity), "wtr-public-key.json")
-  }
-  return { identity, profileDraft, setProfileDraft, generate, importPrivate, exportPublic }
+  return { invalidate, clear, changeSettings, changeOverride }
 }
 
 export function useWatermarkController() {
   const [settings, setSettings] = useState(defaultWatermarkSettings)
   const store = useJobStore()
   const run = useRunControl()
-  const identity = useIdentityState(store.setMessage)
+  const stampState = useStampState()
   const mutations = useJobMutations({ store, run, setSettings })
   const handleFilesSelected = useFileSelection(store)
-  const handleGenerateAll = useBatchProcessing({ store, run, settings, identity: identity.identity })
+  const handleStampFileChange = async (file?: File) => { mutations.invalidate(); await stampState.load(file) }
+  const handleReset = () => { mutations.invalidate(); setSettings(defaultWatermarkSettings); stampState.clear() }
+  const handleGenerateAll = useBatchProcessing({ store, run, settings, stamp: stampState.stamp })
   const selectedJob = store.jobs.find((job) => job.id === store.selectedId) ?? store.jobs[0]
   const processedCount = store.jobs.filter((job) => job.status === "done").length
   const progress = store.jobs.length === 0 ? 0 : Math.round(processedCount / store.jobs.length * 100)
   return {
-    settings, jobs: store.jobs, selectedJob, processedCount, progress,
+    settings, stamp: stampState.stamp, stampError: stampState.error,
+    jobs: store.jobs, selectedJob, processedCount, progress,
     isReading: store.isReading, isProcessing: run.isProcessing, message: store.message,
-    identity: identity.identity, authorProfile: identity.profileDraft,
-    setAuthorProfile: identity.setProfileDraft, setSelectedId: store.setSelectedId,
-    handleFilesSelected, handleClear: mutations.clear, handleSettingsChange: mutations.changeSettings,
-    handleOverrideChange: mutations.changeOverride, handleGenerateKeyPair: identity.generate,
-    handleImportPrivateKey: identity.importPrivate, handleExportPublicKey: identity.exportPublic,
+    setSelectedId: store.setSelectedId, handleFilesSelected,
+    handleClear: mutations.clear, handleSettingsChange: mutations.changeSettings,
+    handleOverrideChange: mutations.changeOverride, handleStampFileChange, handleReset,
     handleGenerateAll, handleDownloadAll: () => downloadAll(store.jobs),
   }
 }
 
 function useBatchProcessing(input: Readonly<{
-  store: ReturnType<typeof useJobStore>
-  run: ReturnType<typeof useRunControl>
-  settings: WatermarkSettings
-  identity?: WatermarkIdentity
+  store: ReturnType<typeof useJobStore>; run: ReturnType<typeof useRunControl>
+  settings: WatermarkSettings; stamp?: StampAsset
 }>) {
   return async () => {
-    if (input.settings.includeProof && !input.identity) {
-      input.store.setMessage("请先生成或导入作者私钥。")
-      return
-    }
+    if (!hasMarker(input.settings, input.stamp)) return
     const runId = ++input.run.runRef.current
-    const controller = new AbortController()
-    input.run.abortRef.current = controller
     input.run.setIsProcessing(true)
     input.store.setMessage(undefined)
     for (const job of input.store.jobsRef.current) {
       if (runId !== input.run.runRef.current) break
-      await processJob({ ...input, job, runId, controller })
+      await processJob({ ...input, job, runId })
     }
     if (runId === input.run.runRef.current) input.run.setIsProcessing(false)
   }
@@ -160,30 +148,27 @@ function useBatchProcessing(input: Readonly<{
 
 async function processJob(input: Readonly<{
   store: ReturnType<typeof useJobStore>; run: ReturnType<typeof useRunControl>
-  settings: WatermarkSettings; identity?: WatermarkIdentity; job: ImageJob
-  runId: number; controller: AbortController
+  settings: WatermarkSettings; stamp?: StampAsset; job: ImageJob; runId: number
 }>) {
   input.store.setJobs((jobs) => updateJob(jobs, input.job.id, { status: "processing", error: undefined }))
   try {
     const rendered = await renderWatermarkedImage({
-      file: input.job.file, settings: input.settings, masterKey: input.identity?.masterKey,
-      signingKey: input.identity?.signingKey, markerPlacement: input.job.markerPlacement,
-      markerOverride: input.job.markerOverride,
-    }, input.controller.signal)
-    const artifacts = createArtifactUrls(input.job.name, rendered)
-    if (input.runId !== input.run.runRef.current) return revokeArtifactUrls(artifacts)
+      file: input.job.file, settings: input.settings, stamp: input.stamp,
+      markerPlacement: input.job.markerPlacement, markerOverride: input.job.markerOverride,
+    })
+    const outputUrl = URL.createObjectURL(rendered.blob)
+    if (input.runId !== input.run.runRef.current) return URL.revokeObjectURL(outputUrl)
     const previous = input.store.jobsRef.current.find((job) => job.id === input.job.id)
     if (previous) revokeOutputs([previous])
     input.store.setJobs((jobs) => updateJob(jobs, input.job.id, {
       status: "done", width: rendered.width, height: rendered.height,
-      outputUrl: artifacts.outputUrl, outputName: rendered.fileName,
-      proofUrl: artifacts.proofUrl, proofName: artifacts.proofName,
+      outputUrl, outputName: rendered.fileName,
     }))
-  } catch (error) {
+  } catch (caught) {
     if (input.runId !== input.run.runRef.current) return
-    const message = errorMessage(error)
-    input.store.setJobs((jobs) => updateJob(jobs, input.job.id, { status: "error", error: message }))
-    input.store.setMessage(`${input.job.name}：${message}`)
+    const detail = errorMessage(caught)
+    input.store.setJobs((jobs) => updateJob(jobs, input.job.id, { status: "error", error: detail }))
+    input.store.setMessage(`${input.job.name}：${detail}`)
   }
 }
 
@@ -193,35 +178,20 @@ async function createJob(file: File): Promise<ImageJob> {
     previewUrl: URL.createObjectURL(file), status: "ready", ...metadata }
 }
 
-function createArtifactUrls(name: string, rendered: Awaited<ReturnType<typeof renderWatermarkedImage>>) {
-  const base = name.replace(/\.[^.]+$/, "") || "watermarked"
-  return {
-    outputUrl: URL.createObjectURL(rendered.blob),
-    proofUrl: rendered.proof ? jsonUrl(rendered.proof) : undefined,
-    proofName: rendered.proof ? `${base}.wtr-proof.json` : undefined,
-  }
+function hasMarker(settings: WatermarkSettings, stamp?: StampAsset) {
+  return settings.markerKind === "text" ? Boolean(settings.markText.trim()) : Boolean(stamp)
 }
 
 function downloadAll(jobs: readonly ImageJob[]) {
-  const downloads = jobs.flatMap((job) => [
-    job.outputUrl && { url: job.outputUrl, name: job.outputName },
-    job.proofUrl && { url: job.proofUrl, name: job.proofName },
-  ]).filter(isDownload)
-  downloads.forEach((item, index) => {
-    window.setTimeout(() => triggerDownload(item.url, item.name), index * DOWNLOAD_INTERVAL_MS)
+  jobs.filter((job) => job.outputUrl && job.outputName).forEach((job, index) => {
+    window.setTimeout(() => triggerDownload(job.outputUrl!, job.outputName!), index * DOWNLOAD_INTERVAL_MS)
   })
 }
 
-function jsonUrl(value: unknown) { return URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: "application/json" })) }
-function clearOutputPatch() { return { status: "ready" as const, outputUrl: undefined, outputName: undefined, proofUrl: undefined, proofName: undefined, error: undefined } }
+function clearOutputPatch() { return { status: "ready" as const, outputUrl: undefined, outputName: undefined, error: undefined } }
 function resetJobOutput(job: ImageJob): ImageJob { return { ...job, ...clearOutputPatch() } }
 function updateJob(jobs: ImageJob[], id: string, patch: Partial<ImageJob>) { return jobs.map((job) => job.id === id ? { ...job, ...patch } : job) }
 function errorMessage(error: unknown) { return error instanceof Error ? error.message : String(error) }
-function isDownload(value: false | "" | undefined | { url: string; name?: string }): value is { url: string; name: string } { return Boolean(value && value.name) }
 function triggerDownload(url: string, name: string) { const link = document.createElement("a"); link.href = url; link.download = name; link.click() }
-function downloadJson(value: unknown, name: string) { const url = jsonUrl(value); triggerDownload(url, name); window.setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_INTERVAL_MS) }
 function revokeJobs(jobs: readonly ImageJob[]) { jobs.forEach((job) => { URL.revokeObjectURL(job.previewUrl); revokeOutputs([job]) }) }
-function revokeOutputs(jobs: readonly ImageJob[]) { jobs.forEach((job) => [job.outputUrl, job.proofUrl].forEach((url) => { if (url) URL.revokeObjectURL(url) })) }
-function revokeArtifactUrls(value: ReturnType<typeof createArtifactUrls>) {
-  [value.outputUrl, value.proofUrl].forEach((url) => { if (url) URL.revokeObjectURL(url) })
-}
+function revokeOutputs(jobs: readonly ImageJob[]) { jobs.forEach((job) => { if (job.outputUrl) URL.revokeObjectURL(job.outputUrl) }) }

@@ -9,22 +9,19 @@ import { useWatermarkController } from "./use-watermark-controller"
 export function WatermarkTool() {
   const controller = useWatermarkController()
   return (
-    <ToolPage current="watermark">
+    <ToolPage>
       {controller.message && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{controller.message}</p>}
       <div className="grid min-w-0 gap-4 xl:min-h-0 xl:flex-1 xl:grid-cols-[320px_minmax(0,1fr)_380px]">
         <FileDropzone jobs={controller.jobs} selectedId={controller.selectedJob?.id}
           isReading={controller.isReading} onFilesSelected={controller.handleFilesSelected}
           onSelectJob={controller.setSelectedId} onClear={controller.handleClear} />
-        <ImagePreview job={controller.selectedJob} settings={controller.settings}
+        <ImagePreview job={controller.selectedJob} settings={controller.settings} stamp={controller.stamp}
           onOverrideChange={controller.handleOverrideChange} />
-        <SettingsPanel settings={controller.settings} jobCount={controller.jobs.length}
+        <SettingsPanel settings={controller.settings} stamp={controller.stamp} stampError={controller.stampError}
+          jobCount={controller.jobs.length}
           processedCount={controller.processedCount} progress={controller.progress}
-          isProcessing={controller.isProcessing} isIdentityReady={Boolean(controller.identity)}
-          authorProfile={controller.authorProfile} loadedProfile={controller.identity?.profile}
-          onAuthorProfileChange={controller.setAuthorProfile}
-          onGenerateKeyPair={controller.handleGenerateKeyPair}
-          onImportPrivateKey={controller.handleImportPrivateKey}
-          onExportPublicKey={controller.handleExportPublicKey}
+          isProcessing={controller.isProcessing} onStampFileChange={controller.handleStampFileChange}
+          onReset={controller.handleReset}
           onChange={controller.handleSettingsChange} onGenerateAll={controller.handleGenerateAll}
           onDownloadAll={controller.handleDownloadAll} />
       </div>

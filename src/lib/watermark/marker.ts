@@ -108,6 +108,7 @@ function drawMarkerLines(
 }
 
 export function getMarkerSize(width: number, height: number, scale: number): number {
-  const natural = Math.min(width, height) * MARKER_BASE_RATIO * scale
-  return Math.round(Math.min(MARKER_MAX_SIZE * scale, Math.max(MARKER_MIN_SIZE, natural)))
+  const natural = Math.min(width, height) * MARKER_BASE_RATIO
+  const automaticSize = Math.min(MARKER_MAX_SIZE, Math.max(MARKER_MIN_SIZE, natural))
+  return Math.round(automaticSize * scale)
 }

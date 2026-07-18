@@ -1,8 +1,6 @@
-import { createProof } from "../proof/create"
-import { createPerceptualFingerprint } from "./fingerprint"
 import { drawVisibleMarker } from "./marker"
+import { drawVisibleStamp } from "./stamp"
 import type { ExportFormat, RenderedImage, RenderRequest } from "./types"
-import { embedInWorker } from "./worker-client"
 
 type RenderState = Readonly<{
   canvas: HTMLCanvasElement
@@ -11,74 +9,42 @@ type RenderState = Readonly<{
   height: number
 }>
 
-type ProofRenderInput = Readonly<{
-  request: RenderRequest
-  state: RenderState
-  blob: Blob
-  assetId?: Uint8Array
-  perceptualFingerprint?: string
-}>
-
-export async function renderWatermarkedImage(
-  request: RenderRequest,
-  signal?: AbortSignal,
-): Promise<RenderedImage> {
+export async function renderWatermarkedImage(request: RenderRequest): Promise<RenderedImage> {
   validateRequest(request)
   const state = await prepareCanvas(request.file)
-  const perceptualFingerprint = request.settings.includeProof
-    ? createPerceptualFingerprint(state.context.getImageData(0, 0, state.width, state.height))
-    : undefined
-  await drawVisibleMarker(state.context, {
-    text: request.settings.markText,
-    autoWrap: request.settings.autoWrap,
-    opacity: request.settings.markerOpacity,
-    scale: request.settings.markerScale,
-    font: request.settings.markerFont,
-    fontWeight: request.settings.markerFontWeight,
-    placement: request.markerPlacement,
-    override: request.markerOverride,
-  })
-  const assetId = await embedOptionalHiddenWatermark(state, request, signal)
-  const blob = await canvasToBlob(state.canvas, request.settings.exportFormat, request.settings.exportQuality)
-  const proof = await createOptionalProof({ request, state, blob, assetId, perceptualFingerprint }, signal)
+  await drawMarker(state.context, request)
+  const blob = await canvasToBlob(
+    state.canvas,
+    request.settings.exportFormat,
+    request.settings.exportQuality,
+  )
   return {
-    blob, proof,
+    blob,
     width: state.width,
     height: state.height,
     fileName: buildOutputName(request.file.name, request.settings.exportFormat),
   }
 }
 
-async function embedOptionalHiddenWatermark(
-  state: RenderState,
-  request: RenderRequest,
-  signal?: AbortSignal,
-): Promise<Uint8Array | undefined> {
-  if (!request.settings.includeProof) return undefined
-  if (!request.masterKey) throw new Error("来源证明缺少水印主密钥。")
-  const pixels = state.context.getImageData(0, 0, state.width, state.height)
-  const embedded = await embedInWorker(pixels, request.masterKey, signal)
-  state.context.putImageData(embedded.image, 0, 0)
-  return embedded.assetId
-}
-
-async function createOptionalProof(input: ProofRenderInput, signal?: AbortSignal) {
-  if (!input.request.settings.includeProof) return undefined
-  if (!input.assetId || !input.perceptualFingerprint || !input.request.signingKey) {
-    throw new Error("来源证明材料不完整。")
+async function drawMarker(context: CanvasRenderingContext2D, request: RenderRequest) {
+  const common = {
+    opacity: request.settings.markerOpacity,
+    scale: request.settings.markerScale,
+    placement: request.markerPlacement,
+    override: request.markerOverride,
   }
-  return (await createProof({
-    source: input.request.file, output: input.blob, assetId: input.assetId,
-    width: input.state.width, height: input.state.height,
-    markText: input.request.settings.markText.trim(), autoWrap: input.request.settings.autoWrap,
-    markerFont: input.request.settings.markerFont,
-    markerFontWeight: input.request.settings.markerFontWeight,
-    workStatement: input.request.settings.workStatement.trim(),
-    exportFormat: input.request.settings.exportFormat,
-    perceptualFingerprint: input.perceptualFingerprint,
-    signingKey: input.request.signingKey,
-    requireTimestamp: input.request.settings.requireTimestamp, signal,
-  })).proof
+  if (request.settings.markerKind === "stamp") {
+    if (!request.stamp) throw new Error("请先选择有效的 SVG 或 PNG 水印图案。")
+    await drawVisibleStamp(context, { ...common, stamp: request.stamp })
+    return
+  }
+  await drawVisibleMarker(context, {
+    ...common,
+    text: request.settings.markText,
+    autoWrap: request.settings.autoWrap,
+    font: request.settings.markerFont,
+    fontWeight: request.settings.markerFontWeight,
+  })
 }
 
 async function prepareCanvas(file: File): Promise<RenderState> {
@@ -107,10 +73,12 @@ function canvasToBlob(canvas: HTMLCanvasElement, format: ExportFormat, quality: 
 }
 
 function validateRequest(request: RenderRequest): void {
-  if (!request.settings.markText.trim()) throw new Error("请先填写标记信息。")
-  if (!request.settings.includeProof) return
-  if (request.masterKey?.length !== 32) throw new Error("水印主密钥无效。")
-  if (!request.signingKey) throw new Error("来源证明缺少签名密钥。")
+  if (request.settings.markerKind === "text" && !request.settings.markText.trim()) {
+    throw new Error("请先填写标记信息。")
+  }
+  if (request.settings.markerKind === "stamp" && !request.stamp) {
+    throw new Error("请先选择有效的 SVG 或 PNG 水印图案。")
+  }
 }
 
 function buildOutputName(fileName: string, format: ExportFormat): string {

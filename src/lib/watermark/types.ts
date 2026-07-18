@@ -1,5 +1,14 @@
 export type ExportFormat = "image/png" | "image/webp"
 export type WatermarkFont = "sans" | "serif" | "mono" | "maple" | "misans" | "wenkai"
+export type MarkerKind = "text" | "stamp"
+
+export type StampAsset = Readonly<{
+  name: string
+  format: "svg" | "png"
+  blob: Blob
+  aspectRatio: number
+  previewUrl: string
+}>
 
 export type MarkerPlacement = Readonly<{
   x: number
@@ -15,17 +24,15 @@ export type MarkerOverride = Readonly<{
 }>
 
 export type WatermarkSettings = Readonly<{
+  markerKind: MarkerKind
   markText: string
   autoWrap: boolean
-  includeProof: boolean
-  workStatement: string
   markerOpacity: number
   markerScale: number
   markerFont: WatermarkFont
   markerFontWeight: number
   exportQuality: number
   exportFormat: ExportFormat
-  requireTimestamp: boolean
 }>
 
 export type JobStatus = "ready" | "processing" | "done" | "error"
@@ -42,53 +49,20 @@ export type ImageJob = Readonly<{
   markerOverride?: MarkerOverride
   outputUrl?: string
   outputName?: string
-  proofUrl?: string
-  proofName?: string
   error?: string
 }>
 
 export type RenderRequest = Readonly<{
   file: File
   settings: WatermarkSettings
-  masterKey?: Uint8Array
-  signingKey?: CryptoKeyPair
+  stamp?: StampAsset
   markerPlacement: MarkerPlacement
   markerOverride?: MarkerOverride
 }>
 
 export type RenderedImage = Readonly<{
   blob: Blob
-  proof?: WatermarkProof
   width: number
   height: number
   fileName: string
-}>
-
-export type WatermarkProof = Readonly<{
-  schema: "wtr-proof-v1"
-  assetId: string
-  algorithm: "dct-qim-bch-network-v1"
-  source: Readonly<{
-    sha256: string
-    perceptualFingerprint: string
-  }>
-  output: Readonly<{
-    sha256: string
-    width: number
-    height: number
-    format: ExportFormat
-  }>
-  marking: Readonly<{
-    text: string
-    autoWrap: boolean
-    font: WatermarkFont
-    fontWeight: number
-  }>
-  work: Readonly<{
-    statement: string
-  }>
-  publicKeyFingerprint: string
-  signature: string
-  signedAt: string
-  timestampToken?: string
 }>

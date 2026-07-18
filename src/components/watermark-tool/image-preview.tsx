@@ -1,43 +1,58 @@
+"use client"
+
+import { useEffect, useRef, useState } from "react"
+
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Slider } from "@/components/ui/slider"
 import { getWatermarkFont } from "@/lib/watermark/fonts"
-import type { ImageJob, MarkerOverride, WatermarkSettings } from "@/lib/watermark/types"
+import { getMarkerSize } from "@/lib/watermark/marker"
+import { fitPreviewSize, type PreviewSize } from "@/lib/watermark/preview"
+import { getStampFrame } from "@/lib/watermark/stamp"
+import type { ImageJob, MarkerOverride, StampAsset, WatermarkSettings } from "@/lib/watermark/types"
 
 type ImagePreviewProps = Readonly<{
   job?: ImageJob
   settings: WatermarkSettings
+  stamp?: StampAsset
   onOverrideChange: (jobId: string, override?: MarkerOverride) => void
 }>
 
-export function ImagePreview({ job, settings, onOverrideChange }: ImagePreviewProps) {
-  return (
-    <section className="flex min-h-[520px] min-w-0 flex-col rounded-lg border bg-card p-4 shadow-sm xl:h-full xl:min-h-0 xl:overflow-y-auto xl:overscroll-contain xl:[scrollbar-gutter:stable]">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold">逐图预览</h2>
-          <p className="text-sm text-muted-foreground">拖动标记可覆盖自动选位</p>
-        </div>
-        <Badge variant="secondary">像素仅在本地处理</Badge>
-      </header>
-
-      <div className="mt-4 flex flex-1 items-center justify-center rounded-lg bg-[linear-gradient(45deg,rgba(0,0,0,.04)_25%,transparent_25%),linear-gradient(-45deg,rgba(0,0,0,.04)_25%,transparent_25%)] bg-[length:24px_24px] p-4">
-        {job ? (
-          <PreviewCanvas job={job} settings={settings} onOverrideChange={onOverrideChange} />
-        ) : (
-          <p className="max-w-sm text-center text-sm text-muted-foreground">上传图片后会分析低干扰区域并显示可见标记。</p>
-        )}
-      </div>
-      {job && <OverrideControls job={job} settings={settings} onChange={onOverrideChange} />}
-    </section>
-  )
+export function ImagePreview({ job, settings, stamp, onOverrideChange }: ImagePreviewProps) {
+  return <section className="flex min-h-[520px] min-w-0 flex-col rounded-lg border bg-card p-4 shadow-sm xl:h-full xl:min-h-0 xl:overflow-hidden">
+    <header className="flex flex-wrap items-center justify-between gap-3">
+      <div><h2 className="text-lg font-semibold">逐图预览</h2>
+        <p className="text-sm text-muted-foreground">拖动标记可覆盖自动选位</p></div>
+      <Badge variant="secondary">像素仅在本地处理</Badge>
+    </header>
+    <div className="mt-4 flex min-h-[360px] flex-1 items-center justify-center overflow-hidden rounded-lg bg-[linear-gradient(45deg,rgba(0,0,0,.04)_25%,transparent_25%),linear-gradient(-45deg,rgba(0,0,0,.04)_25%,transparent_25%)] bg-[length:24px_24px] p-4 xl:min-h-0">
+      {job ? <PreviewCanvas job={job} settings={settings} stamp={stamp} onOverrideChange={onOverrideChange} />
+        : <p className="max-w-sm text-center text-sm text-muted-foreground">上传图片后会分析低干扰区域并显示可见标记。</p>}
+    </div>
+    {job ? <OverrideControls job={job} settings={settings} onChange={onOverrideChange} /> : null}
+  </section>
 }
 
-function PreviewCanvas({ job, settings, onOverrideChange }: ImagePreviewProps & { job: ImageJob }) {
+function PreviewCanvas({ job, settings, stamp, onOverrideChange }: ImagePreviewProps & { job: ImageJob }) {
+  const containerRef = useRef<HTMLDivElement>(null)
+  const [previewSize, setPreviewSize] = useState<PreviewSize>()
+  const imageWidth = job.width
+  const imageHeight = job.height
+  useEffect(() => {
+    const container = containerRef.current
+    if (!container) return
+    const updateSize = () => setPreviewSize(fitPreviewSize({ width: imageWidth, height: imageHeight }, {
+      width: container.clientWidth,
+      height: container.clientHeight,
+    }))
+    updateSize()
+    const observer = new ResizeObserver(updateSize)
+    observer.observe(container)
+    return () => observer.disconnect()
+  }, [imageWidth, imageHeight])
   const marker = resolvePreviewMarker(job, settings)
-
-  function handlePointer(event: React.PointerEvent<HTMLButtonElement>) {
+  const handlePointer = (event: React.PointerEvent<HTMLButtonElement>) => {
     const bounds = event.currentTarget.parentElement?.getBoundingClientRect()
     if (!bounds) return
     event.currentTarget.setPointerCapture(event.pointerId)
@@ -48,42 +63,83 @@ function PreviewCanvas({ job, settings, onOverrideChange }: ImagePreviewProps & 
       scale: marker.scale,
     })
   }
-
-  return (
-    <div className="relative w-full max-w-3xl overflow-hidden rounded-lg border bg-background shadow-xl [container-type:inline-size]">
+  return <div ref={containerRef} className="flex h-full w-full items-center justify-center overflow-hidden">
+    <div className="relative inline-flex overflow-hidden rounded-lg border bg-background shadow-xl [container-type:inline-size]"
+      style={previewSize}>
       <img src={job.outputUrl ?? job.previewUrl} alt={job.name} width={job.width} height={job.height}
-        className="max-h-[60vh] w-full object-contain" />
-      <MarkerOverlay job={job} settings={settings} marker={marker} onPointer={handlePointer} />
+        className="block h-full w-full object-contain" />
+      <MarkerOverlay job={job} settings={settings} stamp={stamp} marker={marker} onPointer={handlePointer} />
     </div>
-  )
+  </div>
 }
 
 function MarkerOverlay(props: Readonly<{
   job: ImageJob
   settings: WatermarkSettings
+  stamp?: StampAsset
   marker: ReturnType<typeof resolvePreviewMarker>
   onPointer: (event: React.PointerEvent<HTMLButtonElement>) => void
 }>) {
-  if (props.job.outputUrl || !props.settings.markText.trim()) return null
+  if (props.job.outputUrl) return null
+  if (props.settings.markerKind === "stamp") {
+    return props.stamp ? <StampOverlay {...props} stamp={props.stamp} /> : null
+  }
+  return props.settings.markText.trim() ? <TextOverlay {...props} /> : null
+}
+
+function StampOverlay(props: Parameters<typeof MarkerOverlay>[0] & { stamp: StampAsset }) {
+  const frame = getStampFrame(props.job, {
+    stamp: props.stamp,
+    scale: props.settings.markerScale,
+    placement: props.job.markerPlacement,
+    override: props.job.markerOverride,
+  })
+  const svgStyle = props.stamp.format === "svg" ? {
+    backgroundColor: props.job.markerPlacement.color,
+    maskImage: `url("${props.stamp.previewUrl}")`, WebkitMaskImage: `url("${props.stamp.previewUrl}")`,
+    maskPosition: "center", WebkitMaskPosition: "center",
+    maskRepeat: "no-repeat", WebkitMaskRepeat: "no-repeat",
+    maskSize: "contain", WebkitMaskSize: "contain",
+  } : {
+    backgroundImage: `url("${props.stamp.previewUrl}")`,
+    backgroundPosition: "center", backgroundRepeat: "no-repeat", backgroundSize: "contain",
+  }
+  return <DraggableMarker label="拖动水印图案" onPointer={props.onPointer} style={{
+    left: `${frame.x / props.job.width * 100}%`,
+    top: `${frame.y / props.job.height * 100}%`,
+    width: `${frame.width / props.job.width * 100}%`,
+    aspectRatio: String(props.stamp.aspectRatio),
+    opacity: props.marker.opacity,
+    ...svgStyle,
+  }} />
+}
+
+function TextOverlay(props: Parameters<typeof MarkerOverlay>[0]) {
   const font = getWatermarkFont(props.settings.markerFont)
+  const fontSizeRatio = getMarkerSize(props.job.width, props.job.height, props.marker.scale) / props.job.width * 100
+  return <DraggableMarker label="拖动文字标记" onPointer={props.onPointer} style={{
+    left: `${props.marker.x * 100}%`, top: `${props.marker.y * 100}%`,
+    opacity: props.marker.opacity, color: props.job.markerPlacement.color,
+    maxWidth: props.settings.autoWrap ? "72%" : "none",
+    whiteSpace: props.settings.autoWrap ? "pre-wrap" : "pre",
+    fontFamily: font.family, fontWeight: props.settings.markerFontWeight,
+    fontSize: `${fontSizeRatio}cqi`,
+  }}>{props.settings.markText.trim()}</DraggableMarker>
+}
+
+function DraggableMarker(props: Readonly<{
+  label: string
+  onPointer: (event: React.PointerEvent<HTMLButtonElement>) => void
+  style: React.CSSProperties
+  children?: React.ReactNode
+}>) {
   const move = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (event.buttons === 1) props.onPointer(event)
   }
-  return (
-    <button type="button" aria-label="拖动可见标记"
-      className="absolute cursor-move touch-none text-center leading-tight [overflow-wrap:anywhere]"
-      onPointerDown={props.onPointer} onPointerMove={move}
-      style={{
-        left: `${props.marker.x * 100}%`, top: `${props.marker.y * 100}%`,
-        opacity: props.marker.opacity, color: props.job.markerPlacement.color,
-        maxWidth: props.settings.autoWrap ? "72%" : "none",
-        whiteSpace: props.settings.autoWrap ? "pre-wrap" : "pre",
-        fontFamily: font.family, fontWeight: props.settings.markerFontWeight,
-        fontSize: `clamp(12px, ${2.6 * props.marker.scale}cqi, ${48 * props.marker.scale}px)`,
-        transform: "translate(-50%, -50%)",
-      }}
-    >{props.settings.markText.trim()}</button>
-  )
+  return <button type="button" aria-label={props.label}
+    className="absolute cursor-move touch-none text-center leading-tight [overflow-wrap:anywhere]"
+    onPointerDown={props.onPointer} onPointerMove={move}
+    style={{ ...props.style, transform: "translate(-50%, -50%)" }}>{props.children}</button>
 }
 
 function resolvePreviewMarker(job: ImageJob, settings: WatermarkSettings) {
@@ -96,38 +152,35 @@ function resolvePreviewMarker(job: ImageJob, settings: WatermarkSettings) {
 }
 
 function OverrideControls({ job, settings, onChange }: Readonly<{
-  job: ImageJob
-  settings: WatermarkSettings
+  job: ImageJob; settings: WatermarkSettings
   onChange: (jobId: string, override?: MarkerOverride) => void
 }>) {
   const override = job.markerOverride
   const opacity = override?.opacity ?? settings.markerOpacity
   const scale = override?.scale ?? settings.markerScale
   const patch = (values: Partial<MarkerOverride>) => onChange(job.id, {
-    x: override?.x ?? job.markerPlacement.x,
-    y: override?.y ?? job.markerPlacement.y,
-    opacity,
-    scale,
-    ...values,
+    x: override?.x ?? job.markerPlacement.x, y: override?.y ?? job.markerPlacement.y,
+    opacity, scale, ...values,
   })
-  return (
-    <div className="mt-4 grid gap-3 rounded-lg border bg-muted/20 p-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
-      <MiniSlider label="本图大小" value={scale} min={0.7} max={1.8} onChange={(value) => patch({ scale: value })} />
-      <MiniSlider label="本图透明度" value={opacity} min={0.12} max={0.5} onChange={(value) => patch({ opacity: value })} />
-      <Button variant="outline" size="sm" disabled={!override} onClick={() => onChange(job.id)}>恢复自动</Button>
-    </div>
-  )
+  return <div className="mt-4 grid gap-3 rounded-lg border bg-muted/20 p-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+    <MiniSlider label="本图大小" value={scale} min={0.7} max={1.8}
+      display={`${Math.round(scale * 100)}%`} onChange={(value) => patch({ scale: value })} />
+    <MiniSlider label="本图透明度" value={opacity} min={0.12} max={1}
+      display={`${Math.round(opacity * 100)}%`} onChange={(value) => patch({ opacity: value })} />
+    <Button variant="outline" size="sm" disabled={!override} onClick={() => onChange(job.id)}>恢复自动</Button>
+  </div>
 }
 
 function MiniSlider(props: Readonly<{
-  label: string; value: number; min: number; max: number; onChange: (value: number) => void
+  label: string; value: number; min: number; max: number; display: string
+  onChange: (value: number) => void
 }>) {
-  return (
-    <div className="grid gap-2">
-      <Label>{props.label}</Label>
-      <Slider value={[props.value]} min={props.min} max={props.max} step={0.01} onValueChange={([value]) => props.onChange(value)} />
-    </div>
-  )
+  return <div className="grid gap-2">
+    <div className="flex justify-between gap-2"><Label>{props.label}</Label>
+      <span className="text-xs text-muted-foreground">{props.display}</span></div>
+    <Slider value={[props.value]} min={props.min} max={props.max} step={0.01}
+      onValueChange={([value]) => props.onChange(value)} />
+  </div>
 }
 
 function clampRatio(value: number): number {

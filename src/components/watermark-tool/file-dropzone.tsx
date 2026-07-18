@@ -80,20 +80,20 @@ function JobList({ jobs, selectedId, onSelectJob }: Pick<
   FileDropzoneProps, "jobs" | "selectedId" | "onSelectJob"
 >) {
   return (
-    <div className="mt-3 grid gap-2 xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:overscroll-contain xl:pr-1 xl:[scrollbar-gutter:stable]">
+    <div className="mt-3 grid content-start auto-rows-[4.25rem] gap-2 xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:overscroll-contain xl:pr-1 xl:[scrollbar-gutter:stable]">
       {jobs.map((job) => (
         <button key={job.id} type="button" onClick={() => onSelectJob(job.id)}
           className={cn(
-            "flex items-center gap-3 rounded-lg border p-2 text-left transition hover:bg-muted/50",
+            "flex h-[4.25rem] w-full min-w-0 items-center gap-3 overflow-hidden rounded-lg border p-2 text-left transition hover:bg-muted/50",
             selectedId === job.id && "border-foreground bg-muted",
           )}>
           <img src={job.previewUrl} alt="" width={48} height={48}
-            className="size-12 rounded-md object-cover" loading="lazy" />
+            className="size-12 shrink-0 rounded-md object-cover" loading="lazy" />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-medium">{job.name}</span>
             <span className="block text-xs text-muted-foreground">{job.width} x {job.height} · {labelStatus(job.status)}</span>
           </span>
-          <ImagePlus className="size-4 text-muted-foreground" />
+          <ImagePlus className="size-4 shrink-0 text-muted-foreground" />
         </button>
       ))}
     </div>

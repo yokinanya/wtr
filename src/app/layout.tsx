@@ -14,8 +14,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "OC 稿件打码工具",
-  description: "本地处理的 OC 约稿预览图防盗水印工具。",
+  title: "WTR 图片水印工具",
+  description: "在浏览器本地为图片添加文字、SVG 印章或 PNG Logo 水印。",
 };
 
 export default function RootLayout({
