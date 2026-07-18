@@ -1,6 +1,6 @@
 import { drawVisibleMarker } from "./marker"
 import { drawVisibleStamp } from "./stamp"
-import type { ExportFormat, RenderedImage, RenderRequest } from "./types"
+import type { EncodedExportFormat, ExportFormat, RenderedImage, RenderRequest } from "./types"
 
 type RenderState = Readonly<{
   canvas: HTMLCanvasElement
@@ -13,16 +13,17 @@ export async function renderWatermarkedImage(request: RenderRequest): Promise<Re
   validateRequest(request)
   const state = await prepareCanvas(request.file)
   await drawMarker(state.context, request)
+  const exportFormat = resolveExportFormat(request.file.type, request.settings.exportFormat)
   const blob = await canvasToBlob(
     state.canvas,
-    request.settings.exportFormat,
+    exportFormat,
     request.settings.exportQuality,
   )
   return {
     blob,
     width: state.width,
     height: state.height,
-    fileName: buildOutputName(request.file.name, request.settings.exportFormat),
+    fileName: buildOutputName(request.file.name, exportFormat),
   }
 }
 
@@ -63,14 +64,27 @@ async function prepareCanvas(file: File): Promise<RenderState> {
   return { canvas, context, width: canvas.width, height: canvas.height }
 }
 
-function canvasToBlob(canvas: HTMLCanvasElement, format: ExportFormat, quality: number) {
+function canvasToBlob(canvas: HTMLCanvasElement, format: EncodedExportFormat, quality: number) {
   return new Promise<Blob>((resolve, reject) => {
+    const outputCanvas = format === "image/jpeg" ? flattenCanvas(canvas) : canvas
     const outputQuality = format === "image/png" ? undefined : quality
-    canvas.toBlob((blob) => {
+    outputCanvas.toBlob((blob) => {
       if (blob) resolve(blob)
       else reject(new Error("图片导出失败，请检查输出尺寸和浏览器内存。"))
     }, format, outputQuality)
   })
+}
+
+function flattenCanvas(source: HTMLCanvasElement): HTMLCanvasElement {
+  const canvas = document.createElement("canvas")
+  canvas.width = source.width
+  canvas.height = source.height
+  const context = canvas.getContext("2d")
+  if (!context) throw new Error("当前浏览器无法创建 JPEG 导出画布。")
+  context.fillStyle = "#ffffff"
+  context.fillRect(0, 0, canvas.width, canvas.height)
+  context.drawImage(source, 0, 0)
+  return canvas
 }
 
 function validateRequest(request: RenderRequest): void {
@@ -82,8 +96,14 @@ function validateRequest(request: RenderRequest): void {
   }
 }
 
-function buildOutputName(fileName: string, format: ExportFormat): string {
-  const extension = format === "image/png" ? "png" : "webp"
+export function resolveExportFormat(fileType: string, requested: ExportFormat): EncodedExportFormat {
+  if (requested !== "original") return requested
+  if (fileType === "image/png" || fileType === "image/jpeg" || fileType === "image/webp") return fileType
+  throw new Error("无法识别源图片格式，请手动选择导出格式。")
+}
+
+export function buildOutputName(fileName: string, format: EncodedExportFormat): string {
+  const extension = format === "image/png" ? "png" : format === "image/jpeg" ? "jpg" : "webp"
   const baseName = fileName.replace(/\.[^.]+$/, "") || "watermarked"
   return `${baseName}-watermarked.${extension}`
 }

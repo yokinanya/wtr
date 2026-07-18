@@ -1,4 +1,5 @@
-export type ExportFormat = "image/png" | "image/webp"
+export type ExportFormat = "original" | "image/png" | "image/jpeg" | "image/webp"
+export type EncodedExportFormat = Exclude<ExportFormat, "original">
 export type WatermarkFont = "sans" | "serif" | "mono" | "maple" | "misans" | "wenkai"
 export type MarkerKind = "text" | "stamp"
 

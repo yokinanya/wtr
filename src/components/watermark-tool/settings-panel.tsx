@@ -122,13 +122,18 @@ function ExportSettings({ settings, onChange }: Pick<SettingsPanelProps, "settin
     <Field label="导出格式"><Select value={settings.exportFormat}
       onValueChange={(value) => update("exportFormat", value as ExportFormat)}>
       <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
-      <SelectContent><SelectItem value="image/png">PNG</SelectItem><SelectItem value="image/webp">WebP</SelectItem></SelectContent>
+      <SelectContent>
+        <SelectItem value="original">保持原格式</SelectItem>
+        <SelectItem value="image/png">PNG</SelectItem>
+        <SelectItem value="image/jpeg">JPEG</SelectItem>
+        <SelectItem value="image/webp">WebP</SelectItem>
+      </SelectContent>
     </Select></Field>
-    {settings.exportFormat === "image/webp" ? <RangeField label="有损编码质量"
+    {settings.exportFormat === "image/jpeg" || settings.exportFormat === "image/webp" ? <RangeField label="有损编码质量"
       value={settings.exportQuality} min={0.6} max={1} step={0.01}
       display={`${Math.round(settings.exportQuality * 100)}%`}
       onChange={(value) => update("exportQuality", value)} /> : null}
-    <p className="text-xs text-muted-foreground">保持原始像素尺寸，仅生成本地可见水印图片。</p>
+    <p className="text-xs text-muted-foreground">保持原格式会沿用每张源图的 PNG、JPEG 或 WebP 编码；像素尺寸不变。</p>
   </div>
 }
 

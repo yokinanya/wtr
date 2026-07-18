@@ -11,5 +11,5 @@ export const defaultWatermarkSettings: WatermarkSettings = Object.freeze({
   markerColor: "#f8fafc",
   autoMarkerColor: true,
   exportQuality: 0.9,
-  exportFormat: "image/png",
+  exportFormat: "original",
 })
