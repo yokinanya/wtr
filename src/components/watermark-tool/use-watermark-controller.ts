@@ -3,9 +3,10 @@
 import { useEffect, useRef, useState } from "react"
 
 import { defaultWatermarkSettings } from "@/lib/watermark/defaults"
-import { readImageMetadata } from "@/lib/watermark/placement"
+import { measureMarkerFootprint } from "@/lib/watermark/marker"
+import { analyzeMarkerColor, analyzeMarkerPlacement, readImageMetadata } from "@/lib/watermark/placement"
 import { renderWatermarkedImage } from "@/lib/watermark/render"
-import { parseStampFile } from "@/lib/watermark/stamp"
+import { getStampDimensions, parseStampFile } from "@/lib/watermark/stamp"
 import type { ImageJob, MarkerOverride, StampAsset, WatermarkSettings } from "@/lib/watermark/types"
 
 const SUPPORTED_TYPES = new Set(["image/png", "image/jpeg", "image/webp"])
@@ -107,6 +108,8 @@ function useJobMutations(input: Readonly<{
 
 export function useWatermarkController() {
   const [settings, setSettings] = useState(defaultWatermarkSettings)
+  const [recalculatingId, setRecalculatingId] = useState<string>()
+  const [calculatingColorId, setCalculatingColorId] = useState<string>()
   const store = useJobStore()
   const run = useRunControl()
   const stampState = useStampState()
@@ -115,18 +118,78 @@ export function useWatermarkController() {
   const handleStampFileChange = async (file?: File) => { mutations.invalidate(); await stampState.load(file) }
   const handleReset = () => { mutations.invalidate(); setSettings(defaultWatermarkSettings); stampState.clear() }
   const handleGenerateAll = useBatchProcessing({ store, run, settings, stamp: stampState.stamp })
+  const handleRecalculatePlacement = async (id: string) => {
+    const job = store.jobsRef.current.find((candidate) => candidate.id === id)
+    if (!job) return
+    run.cancel()
+    setRecalculatingId(id)
+    store.setMessage(undefined)
+    try {
+      const footprint = await resolvePlacementFootprint(job, settings, stampState.stamp)
+      const markerPlacement = await analyzeMarkerPlacement(job.file, footprint)
+      const current = store.jobsRef.current.find((candidate) => candidate.id === id)
+      if (current) revokeOutputs([current])
+      store.setJobs((jobs) => updateJob(jobs, id, {
+        ...clearOutputPatch(), markerPlacement, markerOverride: undefined,
+      }))
+    } catch (caught) {
+      store.setMessage(errorMessage(caught))
+    } finally {
+      setRecalculatingId(undefined)
+    }
+  }
+  const handleRecalculateColor = async (id: string) => {
+    const job = store.jobsRef.current.find((candidate) => candidate.id === id)
+    if (!job) return
+    run.cancel()
+    setCalculatingColorId(id)
+    store.setMessage(undefined)
+    try {
+      const footprint = await resolvePlacementFootprint(
+        job, settings, stampState.stamp, job.markerOverride?.scale ?? settings.markerScale,
+      )
+      const position = job.markerOverride ?? job.markerPlacement
+      const color = await analyzeMarkerColor(job.file, position, footprint)
+      const current = store.jobsRef.current.find((candidate) => candidate.id === id)
+      if (current) revokeOutputs([current])
+      store.setJobs((jobs) => updateJob(jobs, id, {
+        ...clearOutputPatch(), markerPlacement: { ...job.markerPlacement, color },
+      }))
+    } catch (caught) {
+      store.setMessage(errorMessage(caught))
+    } finally {
+      setCalculatingColorId(undefined)
+    }
+  }
   const selectedJob = store.jobs.find((job) => job.id === store.selectedId) ?? store.jobs[0]
   const processedCount = store.jobs.filter((job) => job.status === "done").length
   const progress = store.jobs.length === 0 ? 0 : Math.round(processedCount / store.jobs.length * 100)
   return {
     settings, stamp: stampState.stamp, stampError: stampState.error,
     jobs: store.jobs, selectedJob, processedCount, progress,
-    isReading: store.isReading, isProcessing: run.isProcessing, message: store.message,
+    isReading: store.isReading, isProcessing: run.isProcessing,
+    recalculatingId, calculatingColorId, message: store.message,
     setSelectedId: store.setSelectedId, handleFilesSelected,
     handleClear: mutations.clear, handleSettingsChange: mutations.changeSettings,
-    handleOverrideChange: mutations.changeOverride, handleStampFileChange, handleReset,
+    handleOverrideChange: mutations.changeOverride,
+    handleRecalculatePlacement, handleRecalculateColor,
+    handleStampFileChange, handleReset,
     handleGenerateAll, handleDownloadAll: () => downloadAll(store.jobs),
   }
+}
+
+async function resolvePlacementFootprint(
+  job: ImageJob,
+  settings: WatermarkSettings,
+  stamp?: StampAsset,
+  scale = settings.markerScale,
+) {
+  if (settings.markerKind === "text") {
+    return measureMarkerFootprint(job.width, job.height, { ...settings, markerScale: scale })
+  }
+  if (!stamp) throw new Error("请先选择有效的 SVG 或 PNG 水印图案。")
+  const dimensions = getStampDimensions(job.width, job.height, stamp.aspectRatio, scale)
+  return { widthRatio: dimensions.width / job.width, heightRatio: dimensions.height / job.height }
 }
 
 function useBatchProcessing(input: Readonly<{

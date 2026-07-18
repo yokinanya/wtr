@@ -5,7 +5,7 @@ import {
   MARKER_MIN_SIZE,
 } from "./constants"
 import { getWatermarkFont } from "./fonts"
-import type { MarkerOverride, MarkerPlacement, WatermarkFont } from "./types"
+import type { MarkerOverride, MarkerPlacement, WatermarkFont, WatermarkSettings } from "./types"
 
 type MarkerOptions = Readonly<{
   text: string
@@ -14,9 +14,33 @@ type MarkerOptions = Readonly<{
   scale: number
   font: WatermarkFont
   fontWeight: number
+  color: string
   placement: MarkerPlacement
   override?: MarkerOverride
 }>
+
+export async function measureMarkerFootprint(
+  width: number,
+  height: number,
+  settings: Pick<WatermarkSettings, "markText" | "autoWrap" | "markerScale" | "markerFont" | "markerFontWeight">,
+) {
+  const markerText = settings.markText.trim()
+  if (!markerText) throw new Error("请先填写标记信息。")
+  const canvas = document.createElement("canvas")
+  const context = canvas.getContext("2d")
+  if (!context) throw new Error("浏览器无法创建文字测量画布。")
+  const size = getMarkerSize(width, height, settings.markerScale)
+  const font = getWatermarkFont(settings.markerFont)
+  await loadMarkerFont(font.loadFamily, settings.markerFontWeight, size)
+  context.font = `${settings.markerFontWeight} ${size}px ${font.family}`
+  const maxWidth = width * (1 - MARKER_MARGIN_RATIO * 2)
+  const lines = resolveLines(context, { text: markerText, maxWidth, autoWrap: settings.autoWrap })
+  const widest = Math.max(...lines.map((line) => context.measureText(line).width))
+  return {
+    widthRatio: Math.min(1, widest / width),
+    heightRatio: Math.min(1, size * 1.3 * lines.length / height),
+  }
+}
 
 export async function drawVisibleMarker(
   context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
@@ -38,7 +62,7 @@ export async function drawVisibleMarker(
   context.textAlign = "center"
   context.textBaseline = "middle"
   context.globalAlpha = options.override?.opacity ?? options.opacity
-  context.fillStyle = options.placement.color
+  context.fillStyle = options.color
   const maxWidth = canvas.width * (1 - MARKER_MARGIN_RATIO * 2)
   const lines = resolveLines(context, { text: markerText, maxWidth, autoWrap: options.autoWrap })
   drawMarkerLines(context, { lines, x, y, size })

@@ -1,11 +1,23 @@
 import type { MarkerPlacement } from "./types"
 
+import { MARKER_MARGIN_RATIO } from "./constants"
+
 const ANALYSIS_SIZE = 256
 const WINDOW_WIDTH_RATIO = 0.32
 const WINDOW_HEIGHT_RATIO = 0.2
 const DARK_THRESHOLD = 145
 const SEARCH_COLUMNS = 9
 const SEARCH_ROWS = 7
+
+export type PlacementFootprint = Readonly<{
+  widthRatio: number
+  heightRatio: number
+}>
+
+const DEFAULT_FOOTPRINT: PlacementFootprint = Object.freeze({
+  widthRatio: WINDOW_WIDTH_RATIO,
+  heightRatio: WINDOW_HEIGHT_RATIO,
+})
 
 type IntegralMap = Readonly<{
   width: number
@@ -14,11 +26,25 @@ type IntegralMap = Readonly<{
   data: Float64Array
 }>
 
-export async function analyzeMarkerPlacement(file: Blob): Promise<MarkerPlacement> {
+export async function analyzeMarkerPlacement(
+  file: Blob,
+  footprint: PlacementFootprint = DEFAULT_FOOTPRINT,
+): Promise<MarkerPlacement> {
   const bitmap = await createImageBitmap(file)
-  const placement = analyzeBitmap(bitmap)
+  const placement = analyzeBitmap(bitmap, footprint)
   bitmap.close()
   return placement
+}
+
+export async function analyzeMarkerColor(
+  file: Blob,
+  position: Readonly<{ x: number; y: number }>,
+  footprint: PlacementFootprint = DEFAULT_FOOTPRINT,
+): Promise<MarkerPlacement["color"]> {
+  const bitmap = await createImageBitmap(file)
+  const image = readBitmap(bitmap)
+  bitmap.close()
+  return chooseMarkerColor(image, position, footprint)
 }
 
 export async function readImageMetadata(file: Blob) {
@@ -32,7 +58,11 @@ export async function readImageMetadata(file: Blob) {
   return metadata
 }
 
-function analyzeBitmap(bitmap: ImageBitmap): MarkerPlacement {
+function analyzeBitmap(bitmap: ImageBitmap, footprint: PlacementFootprint = DEFAULT_FOOTPRINT): MarkerPlacement {
+  return choosePlacement(readBitmap(bitmap), footprint)
+}
+
+function readBitmap(bitmap: ImageBitmap): ImageData {
   const scale = Math.min(1, ANALYSIS_SIZE / Math.max(bitmap.width, bitmap.height))
   const width = Math.max(1, Math.round(bitmap.width * scale))
   const height = Math.max(1, Math.round(bitmap.height * scale))
@@ -42,23 +72,38 @@ function analyzeBitmap(bitmap: ImageBitmap): MarkerPlacement {
     throw new Error("浏览器无法创建水印位置分析画布。")
   }
   context.drawImage(bitmap, 0, 0, width, height)
-  return choosePlacement(context.getImageData(0, 0, width, height))
+  return context.getImageData(0, 0, width, height)
 }
 
-export function choosePlacement(image: ImageData): MarkerPlacement {
+export function choosePlacement(
+  image: ImageData,
+  footprint: PlacementFootprint = DEFAULT_FOOTPRINT,
+): MarkerPlacement {
   const luminance = readLuminanceMap(image)
   const luminanceIntegral = buildIntegralMap(luminance, image.width, image.height)
   const saliencyIntegral = buildSaliencyIntegral(luminance, luminanceIntegral)
-  const scored = createCandidates(image).map(({ x, y }) => scoreCandidate(
+  const scored = createCandidates(image, footprint).map(({ x, y }) => scoreCandidate(
     image,
     saliencyIntegral,
     luminanceIntegral,
     x,
     y,
+    footprint,
   )).toSorted((left, right) => left.score - right.score)
   const best = scored[0]
   if (!best) throw new Error("无法分析可见标记位置。")
   return { x: best.x, y: best.y, color: best.luminance < DARK_THRESHOLD ? "#f8fafc" : "#111827" }
+}
+
+export function chooseMarkerColor(
+  image: ImageData,
+  position: Readonly<{ x: number; y: number }>,
+  footprint: PlacementFootprint = DEFAULT_FOOTPRINT,
+): MarkerPlacement["color"] {
+  const luminance = readLuminanceMap(image)
+  const integral = buildIntegralMap(luminance, image.width, image.height)
+  const average = readIntegralAverage(integral, getRegion(image, position.x, position.y, footprint))
+  return average < DARK_THRESHOLD ? "#f8fafc" : "#111827"
 }
 
 function buildSaliencyIntegral(luminance: Float64Array, integral: IntegralMap): IntegralMap {
@@ -77,12 +122,12 @@ function buildSaliencyIntegral(luminance: Float64Array, integral: IntegralMap): 
   return buildIntegralMap(saliency, integral.width, integral.height)
 }
 
-function createCandidates(image: ImageData) {
-  const windowWidth = Math.max(1, Math.round(image.width * WINDOW_WIDTH_RATIO))
-  const windowHeight = Math.max(1, Math.round(image.height * WINDOW_HEIGHT_RATIO))
-  const minimumX = Math.min(image.width / 2, windowWidth / 2 + image.width * 0.04)
+function createCandidates(image: ImageData, footprint: PlacementFootprint) {
+  const windowWidth = Math.max(1, Math.round(image.width * footprint.widthRatio))
+  const windowHeight = Math.max(1, Math.round(image.height * footprint.heightRatio))
+  const minimumX = Math.min(image.width / 2, windowWidth / 2 + image.width * MARKER_MARGIN_RATIO)
   const maximumX = Math.max(image.width / 2, image.width - minimumX)
-  const minimumY = Math.min(image.height / 2, windowHeight / 2 + image.height * 0.06)
+  const minimumY = Math.min(image.height / 2, windowHeight / 2 + image.height * MARKER_MARGIN_RATIO)
   const maximumY = Math.max(image.height / 2, image.height - minimumY)
   return createAxis(minimumX, maximumX, SEARCH_COLUMNS).flatMap((x) =>
     createAxis(minimumY, maximumY, SEARCH_ROWS).map((y) => ({ x: x / image.width, y: y / image.height })))
@@ -99,8 +144,9 @@ function scoreCandidate(
   luminance: IntegralMap,
   xRatio: number,
   yRatio: number,
+  footprint: PlacementFootprint,
 ) {
-  const region = getRegion(image, xRatio, yRatio)
+  const region = getRegion(image, xRatio, yRatio, footprint)
   const averageSaliency = readIntegralAverage(saliency, region)
   const averageLuminance = readIntegralAverage(luminance, region)
   return {
@@ -123,9 +169,9 @@ function getPositionPenalty(x: number, y: number): number {
   return centerPenalty + cornerDistance * 5 + (1 - y) * 0.3 + (1 - x) * 0.15
 }
 
-function getRegion(image: ImageData, x: number, y: number) {
-  const halfWidth = image.width * WINDOW_WIDTH_RATIO / 2
-  const halfHeight = image.height * WINDOW_HEIGHT_RATIO / 2
+function getRegion(image: ImageData, x: number, y: number, footprint: PlacementFootprint) {
+  const halfWidth = image.width * footprint.widthRatio / 2
+  const halfHeight = image.height * footprint.heightRatio / 2
   return {
     left: Math.max(0, Math.floor(image.width * x - halfWidth)),
     right: Math.min(image.width, Math.ceil(image.width * x + halfWidth)),

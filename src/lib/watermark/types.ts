@@ -31,6 +31,8 @@ export type WatermarkSettings = Readonly<{
   markerScale: number
   markerFont: WatermarkFont
   markerFontWeight: number
+  markerColor: string
+  autoMarkerColor: boolean
   exportQuality: number
   exportFormat: ExportFormat
 }>

@@ -8,6 +8,8 @@ export const defaultWatermarkSettings: WatermarkSettings = Object.freeze({
   markerScale: 1,
   markerFont: "sans",
   markerFontWeight: 600,
+  markerColor: "#f8fafc",
+  autoMarkerColor: true,
   exportQuality: 0.9,
   exportFormat: "image/png",
 })

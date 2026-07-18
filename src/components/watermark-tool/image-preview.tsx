@@ -1,11 +1,13 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
+import { RefreshCw } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Slider } from "@/components/ui/slider"
+import { MARKER_MARGIN_RATIO } from "@/lib/watermark/constants"
 import { getWatermarkFont } from "@/lib/watermark/fonts"
 import { getMarkerSize } from "@/lib/watermark/marker"
 import { fitPreviewSize, type PreviewSize } from "@/lib/watermark/preview"
@@ -17,20 +19,33 @@ type ImagePreviewProps = Readonly<{
   settings: WatermarkSettings
   stamp?: StampAsset
   onOverrideChange: (jobId: string, override?: MarkerOverride) => void
+  onRecalculatePlacement: (jobId: string) => void
+  onRecalculateColor: (jobId: string) => void
+  isRecalculating: boolean
+  isCalculatingColor: boolean
 }>
 
-export function ImagePreview({ job, settings, stamp, onOverrideChange }: ImagePreviewProps) {
+export function ImagePreview({
+  job, settings, stamp, onOverrideChange, onRecalculatePlacement, onRecalculateColor,
+  isRecalculating, isCalculatingColor,
+}: ImagePreviewProps) {
   return <section className="flex min-h-[520px] min-w-0 flex-col rounded-lg border bg-card p-4 shadow-sm xl:h-full xl:min-h-0 xl:overflow-hidden">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div><h2 className="text-lg font-semibold">逐图预览</h2>
-        <p className="text-sm text-muted-foreground">拖动标记可覆盖自动选位</p></div>
+        <p className="text-sm text-muted-foreground">输入后按内容选位，拖动后按位置配色</p></div>
       <Badge variant="secondary">像素仅在本地处理</Badge>
     </header>
     <div className="mt-4 flex min-h-[360px] flex-1 items-center justify-center overflow-hidden rounded-lg bg-[linear-gradient(45deg,rgba(0,0,0,.04)_25%,transparent_25%),linear-gradient(-45deg,rgba(0,0,0,.04)_25%,transparent_25%)] bg-[length:24px_24px] p-4 xl:min-h-0">
-      {job ? <PreviewCanvas job={job} settings={settings} stamp={stamp} onOverrideChange={onOverrideChange} />
+      {job ? <PreviewCanvas job={job} settings={settings} stamp={stamp} onOverrideChange={onOverrideChange}
+        onRecalculatePlacement={onRecalculatePlacement} onRecalculateColor={onRecalculateColor}
+        isRecalculating={isRecalculating} isCalculatingColor={isCalculatingColor} />
         : <p className="max-w-sm text-center text-sm text-muted-foreground">上传图片后会分析低干扰区域并显示可见标记。</p>}
     </div>
-    {job ? <OverrideControls job={job} settings={settings} onChange={onOverrideChange} /> : null}
+    {job ? <OverrideControls job={job} settings={settings} canRecalculate={settings.markerKind === "text"
+      ? Boolean(settings.markText.trim()) : Boolean(stamp)} isRecalculating={isRecalculating}
+      isCalculatingColor={isCalculatingColor} autoMarkerColor={settings.autoMarkerColor}
+      onRecalculate={onRecalculatePlacement} onRecalculateColor={onRecalculateColor}
+      onChange={onOverrideChange} /> : null}
   </section>
 }
 
@@ -55,10 +70,12 @@ function PreviewCanvas({ job, settings, stamp, onOverrideChange }: ImagePreviewP
   const handlePointer = (event: React.PointerEvent<HTMLButtonElement>) => {
     const bounds = event.currentTarget.parentElement?.getBoundingClientRect()
     if (!bounds) return
+    const markerBounds = event.currentTarget.getBoundingClientRect()
+    const margin = Math.min(bounds.width, bounds.height) * MARKER_MARGIN_RATIO
     event.currentTarget.setPointerCapture(event.pointerId)
     onOverrideChange(job.id, {
-      x: clampRatio((event.clientX - bounds.left) / bounds.width),
-      y: clampRatio((event.clientY - bounds.top) / bounds.height),
+      x: clampMarkerCenter(event.clientX - bounds.left, bounds.width, markerBounds.width / 2 + margin),
+      y: clampMarkerCenter(event.clientY - bounds.top, bounds.height, markerBounds.height / 2 + margin),
       opacity: marker.opacity,
       scale: marker.scale,
     })
@@ -119,7 +136,8 @@ function TextOverlay(props: Parameters<typeof MarkerOverlay>[0]) {
   const fontSizeRatio = getMarkerSize(props.job.width, props.job.height, props.marker.scale) / props.job.width * 100
   return <DraggableMarker label="拖动文字标记" onPointer={props.onPointer} style={{
     left: `${props.marker.x * 100}%`, top: `${props.marker.y * 100}%`,
-    opacity: props.marker.opacity, color: props.job.markerPlacement.color,
+    opacity: props.marker.opacity,
+    color: props.settings.autoMarkerColor ? props.job.markerPlacement.color : props.settings.markerColor,
     maxWidth: props.settings.autoWrap ? "72%" : "none",
     whiteSpace: props.settings.autoWrap ? "pre-wrap" : "pre",
     fontFamily: font.family, fontWeight: props.settings.markerFontWeight,
@@ -151,8 +169,15 @@ function resolvePreviewMarker(job: ImageJob, settings: WatermarkSettings) {
   }
 }
 
-function OverrideControls({ job, settings, onChange }: Readonly<{
+function OverrideControls({
+  job, settings, canRecalculate, isRecalculating, onRecalculate, onChange,
+  isCalculatingColor, autoMarkerColor, onRecalculateColor,
+}: Readonly<{
   job: ImageJob; settings: WatermarkSettings
+  canRecalculate: boolean; isRecalculating: boolean; isCalculatingColor: boolean
+  autoMarkerColor: boolean
+  onRecalculate: (jobId: string) => void
+  onRecalculateColor: (jobId: string) => void
   onChange: (jobId: string, override?: MarkerOverride) => void
 }>) {
   const override = job.markerOverride
@@ -162,12 +187,22 @@ function OverrideControls({ job, settings, onChange }: Readonly<{
     x: override?.x ?? job.markerPlacement.x, y: override?.y ?? job.markerPlacement.y,
     opacity, scale, ...values,
   })
-  return <div className="mt-4 grid gap-3 rounded-lg border bg-muted/20 p-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
-    <MiniSlider label="本图大小" value={scale} min={0.7} max={1.8}
+  return <div className="mt-4 grid gap-3 rounded-lg border bg-muted/20 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
+    <MiniSlider label="水印大小" value={scale} min={0.7} max={1.8}
       display={`${Math.round(scale * 100)}%`} onChange={(value) => patch({ scale: value })} />
-    <MiniSlider label="本图透明度" value={opacity} min={0.12} max={1}
+    <MiniSlider label="水印透明度" value={opacity} min={0.12} max={1}
       display={`${Math.round(opacity * 100)}%`} onChange={(value) => patch({ opacity: value })} />
-    <Button variant="outline" size="sm" disabled={!override} onClick={() => onChange(job.id)}>恢复自动</Button>
+    <div className="flex gap-2 sm:justify-end">
+      <Button variant="outline" size="sm" disabled={!canRecalculate || isRecalculating}
+        onClick={() => onRecalculate(job.id)}>
+        <RefreshCw className={isRecalculating ? "size-4 animate-spin" : "size-4"} />按内容选位
+      </Button>
+      <Button variant="outline" size="sm"
+        disabled={!canRecalculate || !autoMarkerColor || isCalculatingColor}
+        onClick={() => onRecalculateColor(job.id)}>
+        <RefreshCw className={isCalculatingColor ? "size-4 animate-spin" : "size-4"} />按位置配色
+      </Button>
+    </div>
   </div>
 }
 
@@ -183,6 +218,7 @@ function MiniSlider(props: Readonly<{
   </div>
 }
 
-function clampRatio(value: number): number {
-  return Math.min(0.94, Math.max(0.06, value))
+function clampMarkerCenter(value: number, extent: number, inset: number): number {
+  if (inset * 2 >= extent) return 0.5
+  return Math.min(extent - inset, Math.max(inset, value)) / extent
 }

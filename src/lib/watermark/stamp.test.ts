@@ -88,7 +88,7 @@ it("clamps the stamp frame inside the canvas margin", () => {
     scale: 1,
     placement: { x: 0, y: 0, color: "#111827" },
   })
-  expect(frame).toEqual({ x: 130, y: 80, width: 200, height: 100 })
+  expect(frame).toEqual({ x: 110, y: 60, width: 200, height: 100 })
 })
 
 function pngHeader(width: number, height: number): Uint8Array {

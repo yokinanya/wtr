@@ -86,6 +86,18 @@ function TextSettings({ settings, onChange }: Pick<SettingsPanelProps, "settings
       <SelectContent>{watermarkFontOptions.map((font) =>
         <SelectItem key={font.value} value={font.value}>{font.label}</SelectItem>)}</SelectContent>
     </Select></Field>
+    <Field label="字体颜色" htmlFor="marker-color">
+      <div className="flex items-center gap-3">
+        <Input id="marker-color" type="color" value={settings.markerColor}
+          disabled={settings.autoMarkerColor} className="h-10 w-16 cursor-pointer p-1"
+          onChange={(event) => update("markerColor", event.target.value)} />
+        <div className="flex flex-1 items-center justify-between rounded-md border bg-background/60 px-3 py-2">
+          <Label htmlFor="marker-auto-color">自动对比色</Label>
+          <Switch id="marker-auto-color" checked={settings.autoMarkerColor}
+            onCheckedChange={(checked) => update("autoMarkerColor", checked)} />
+        </div>
+      </div>
+    </Field>
     <RangeField label="字体字重" value={settings.markerFontWeight} min={selectedFont.minWeight}
       max={selectedFont.maxWeight} step={selectedFont.weightStep} display={String(settings.markerFontWeight)}
       onChange={(value) => update("markerFontWeight", value)} />

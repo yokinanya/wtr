@@ -1,13 +1,13 @@
 import { expect, it } from "vitest"
 
-import { choosePlacement } from "./placement"
+import { chooseMarkerColor, choosePlacement } from "./placement"
 
 it("places a watermark in the bottom-right corner on an evenly lit image", () => {
   const image = solidImage(120, 80, 240)
 
   const placement = choosePlacement(image)
-  expect(placement.x).toBeCloseTo(0.8, 2)
-  expect(placement.y).toBeCloseTo(0.84, 2)
+  expect(placement.x).toBeCloseTo(0.82, 2)
+  expect(placement.y).toBeCloseTo(0.88, 2)
   expect(placement.color).toBe("#111827")
 })
 
@@ -21,9 +21,27 @@ it("avoids a detailed bottom-right region", () => {
   }
 
   const placement = choosePlacement(image)
-  expect(placement.x).toBeCloseTo(0.2, 2)
-  expect(placement.y).toBeCloseTo(0.84, 2)
+  expect(placement.x).toBeCloseTo(0.18, 2)
+  expect(placement.y).toBeCloseTo(0.88, 2)
   expect(placement.color).toBe("#111827")
+})
+
+it("keeps the measured watermark footprint inside the image margin", () => {
+  const image = solidImage(120, 80, 240)
+
+  const placement = choosePlacement(image, { widthRatio: 0.6, heightRatio: 0.4 })
+
+  expect(placement.x).toBeCloseTo(0.68, 2)
+  expect(placement.y).toBeCloseTo(0.78, 2)
+})
+
+it("chooses a contrast color for the watermark's current region", () => {
+  const image = solidImage(120, 80, 230)
+  fillRegion(image, { left: 0, right: 60, top: 0, bottom: 80 }, 30)
+  const footprint = { widthRatio: 0.2, heightRatio: 0.2 }
+
+  expect(chooseMarkerColor(image, { x: 0.2, y: 0.5 }, footprint)).toBe("#f8fafc")
+  expect(chooseMarkerColor(image, { x: 0.8, y: 0.5 }, footprint)).toBe("#111827")
 })
 
 it("finds a quiet area between the former fixed anchor points", () => {
@@ -33,8 +51,8 @@ it("finds a quiet area between the former fixed anchor points", () => {
 
   const placement = choosePlacement(image)
 
-  expect(placement.x).toBeCloseTo(0.35, 2)
-  expect(placement.y).toBeCloseTo(0.3867, 2)
+  expect(placement.x).toBeCloseTo(0.3397, 2)
+  expect(placement.y).toBeCloseTo(0.3733, 2)
   expect(placement.color).toBe("#111827")
 })
 

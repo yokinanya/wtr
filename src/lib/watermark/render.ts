@@ -44,6 +44,7 @@ async function drawMarker(context: CanvasRenderingContext2D, request: RenderRequ
     autoWrap: request.settings.autoWrap,
     font: request.settings.markerFont,
     fontWeight: request.settings.markerFontWeight,
+    color: request.settings.autoMarkerColor ? request.markerPlacement.color : request.settings.markerColor,
   })
 }
 

@@ -16,7 +16,11 @@ export function WatermarkTool() {
           isReading={controller.isReading} onFilesSelected={controller.handleFilesSelected}
           onSelectJob={controller.setSelectedId} onClear={controller.handleClear} />
         <ImagePreview job={controller.selectedJob} settings={controller.settings} stamp={controller.stamp}
-          onOverrideChange={controller.handleOverrideChange} />
+          isRecalculating={controller.recalculatingId === controller.selectedJob?.id}
+          isCalculatingColor={controller.calculatingColorId === controller.selectedJob?.id}
+          onOverrideChange={controller.handleOverrideChange}
+          onRecalculatePlacement={controller.handleRecalculatePlacement}
+          onRecalculateColor={controller.handleRecalculateColor} />
         <SettingsPanel settings={controller.settings} stamp={controller.stamp} stampError={controller.stampError}
           jobCount={controller.jobs.length}
           processedCount={controller.processedCount} progress={controller.progress}
