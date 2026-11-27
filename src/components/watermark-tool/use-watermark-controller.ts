@@ -86,6 +86,7 @@ function useJobMutations(input: Readonly<{
   store: ReturnType<typeof useJobStore>
   run: ReturnType<typeof useRunControl>
   setSettings: (settings: WatermarkSettings) => void
+  settings: WatermarkSettings
 }>) {
   const invalidate = () => {
     input.run.cancel()
@@ -96,7 +97,13 @@ function useJobMutations(input: Readonly<{
     input.run.cancel(); revokeJobs(input.store.jobsRef.current)
     input.store.setJobs([]); input.store.setSelectedId(undefined); input.store.setMessage(undefined)
   }
-  const changeSettings = (settings: WatermarkSettings) => { invalidate(); input.setSettings(settings) }
+  const changeSettings = (settings: WatermarkSettings) => {
+    invalidate()
+    if (settings.markerKind !== input.settings.markerKind) {
+      input.store.setJobs((jobs) => jobs.map((job) => ({ ...job, markerOverride: undefined })))
+    }
+    input.setSettings(settings)
+  }
   const changeOverride = (id: string, override?: MarkerOverride) => {
     input.run.cancel()
     const current = input.store.jobsRef.current.find((job) => job.id === id)
@@ -113,10 +120,10 @@ export function useWatermarkController() {
   const store = useJobStore()
   const run = useRunControl()
   const stampState = useStampState()
-  const mutations = useJobMutations({ store, run, setSettings })
+  const mutations = useJobMutations({ store, run, setSettings, settings })
   const handleFilesSelected = useFileSelection(store)
   const handleStampFileChange = async (file?: File) => { mutations.invalidate(); await stampState.load(file) }
-  const handleReset = () => { mutations.invalidate(); setSettings(defaultWatermarkSettings); stampState.clear() }
+  const handleReset = () => { mutations.changeSettings(defaultWatermarkSettings); stampState.clear() }
   const handleGenerateAll = useBatchProcessing({ store, run, settings, stamp: stampState.stamp })
   const handleRecalculatePlacement = async (id: string) => {
     const job = store.jobsRef.current.find((candidate) => candidate.id === id)
@@ -242,7 +249,7 @@ async function createJob(file: File): Promise<ImageJob> {
 }
 
 function hasMarker(settings: WatermarkSettings, stamp?: StampAsset) {
-  return settings.markerKind === "text" ? Boolean(settings.markText.trim()) : Boolean(stamp)
+  return settings.markerKind !== "stamp" ? Boolean(settings.markText.trim()) : Boolean(stamp)
 }
 
 function downloadAll(jobs: readonly ImageJob[]) {

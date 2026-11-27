@@ -1,4 +1,5 @@
 import { drawVisibleMarker } from "./marker"
+import { drawTiledMarker } from "./tiled"
 import { drawVisibleStamp } from "./stamp"
 import type { EncodedExportFormat, ExportFormat, RenderedImage, RenderRequest } from "./types"
 
@@ -37,6 +38,15 @@ async function drawMarker(context: CanvasRenderingContext2D, request: RenderRequ
   if (request.settings.markerKind === "stamp") {
     if (!request.stamp) throw new Error("请先选择有效的 SVG 或 PNG 水印图案。")
     await drawVisibleStamp(context, { ...common, stamp: request.stamp })
+    return
+  }
+  if (request.settings.markerKind === "tiled") {
+    await drawTiledMarker(context, context.canvas.width, context.canvas.height, {
+      text: request.settings.markText, opacity: request.markerOverride?.opacity ?? common.opacity,
+      scale: request.markerOverride?.scale ?? common.scale, font: request.settings.markerFont,
+      fontWeight: request.settings.markerFontWeight,
+      color: request.settings.autoMarkerColor ? request.markerPlacement.color : request.settings.markerColor,
+    })
     return
   }
   await drawVisibleMarker(context, {
@@ -88,7 +98,7 @@ function flattenCanvas(source: HTMLCanvasElement): HTMLCanvasElement {
 }
 
 function validateRequest(request: RenderRequest): void {
-  if (request.settings.markerKind === "text" && !request.settings.markText.trim()) {
+  if (request.settings.markerKind !== "stamp" && !request.settings.markText.trim()) {
     throw new Error("请先填写标记信息。")
   }
   if (request.settings.markerKind === "stamp" && !request.stamp) {

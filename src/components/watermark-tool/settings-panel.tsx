@@ -47,20 +47,24 @@ export function SettingsPanel(props: SettingsPanelProps) {
 
 function MarkerSettings(props: SettingsPanelProps) {
   const { settings, onChange } = props
-  const update = <Key extends keyof WatermarkSettings>(key: Key, value: WatermarkSettings[Key]) =>
-    onChange({ ...settings, [key]: value })
   return (
     <div className="mt-5 grid gap-4">
       <Field label="水印图案">
-        <Select value={settings.markerKind} onValueChange={(value) => update("markerKind", value as MarkerKind)}>
+        <Select value={settings.markerKind} onValueChange={(value) => {
+          const markerKind = value as MarkerKind
+          onChange(markerKind === "tiled" && settings.markerKind !== "tiled"
+            ? { ...settings, markerKind, markerOpacity: 0.16, markerScale: 1, markerFont: "sans", markerFontWeight: 500, markerColor: "#0ea5e9", autoMarkerColor: false }
+            : { ...settings, markerKind })
+        }}>
           <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="text"><Type className="size-4" />文字</SelectItem>
+            <SelectItem value="tiled"><Type className="size-4" />高密度文字平铺</SelectItem>
             <SelectItem value="stamp"><Stamp className="size-4" />SVG / PNG 图案</SelectItem>
           </SelectContent>
         </Select>
       </Field>
-      {settings.markerKind === "text"
+      {settings.markerKind !== "stamp"
         ? <TextSettings settings={settings} onChange={onChange} />
         : <StampSettings stamp={props.stamp} error={props.stampError} onChange={props.onStampFileChange} />}
     </div>
@@ -79,8 +83,8 @@ function TextSettings({ settings, onChange }: Pick<SettingsPanelProps, "settings
     <Field label="标记信息" htmlFor="mark-text"><Textarea id="mark-text" value={settings.markText}
       maxLength={80} rows={3} placeholder="例如：© 作者名 / 禁止转载"
       onChange={(event) => update("markText", event.target.value)} /></Field>
-    <ToggleField id="marker-auto-wrap" label="自动换行" checked={settings.autoWrap}
-      onChange={(checked) => update("autoWrap", checked)} />
+    {settings.markerKind === "tiled" ? <p className="text-xs text-muted-foreground">文字以 -30° 斜向平铺整张图片；换行会合并为空格。</p> : <ToggleField id="marker-auto-wrap" label="自动换行" checked={settings.autoWrap}
+      onChange={(checked) => update("autoWrap", checked)} />}
     <Field label="标记字体"><Select value={settings.markerFont} onValueChange={(value) => changeFont(value as WatermarkFont)}>
       <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
       <SelectContent>{watermarkFontOptions.map((font) =>
@@ -138,7 +142,7 @@ function ExportSettings({ settings, onChange }: Pick<SettingsPanelProps, "settin
 }
 
 function ActionFooter(props: SettingsPanelProps) {
-  const hasMarker = props.settings.markerKind === "text" ? Boolean(props.settings.markText.trim()) : Boolean(props.stamp)
+  const hasMarker = props.settings.markerKind !== "stamp" ? Boolean(props.settings.markText.trim()) : Boolean(props.stamp)
   return <div className="mt-5 grid gap-3">
     <Progress value={props.progress} />
     <div className="flex justify-between text-xs text-muted-foreground">

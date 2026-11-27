@@ -11,6 +11,7 @@ import { MARKER_MARGIN_RATIO } from "@/lib/watermark/constants"
 import { getWatermarkFont } from "@/lib/watermark/fonts"
 import { getMarkerSize } from "@/lib/watermark/marker"
 import { fitPreviewSize, type PreviewSize } from "@/lib/watermark/preview"
+import { drawTiledMarker } from "@/lib/watermark/tiled"
 import { getStampFrame } from "@/lib/watermark/stamp"
 import type { ImageJob, MarkerOverride, StampAsset, WatermarkSettings } from "@/lib/watermark/types"
 
@@ -32,7 +33,7 @@ export function ImagePreview({
   return <section className="flex min-h-[520px] min-w-0 flex-col rounded-lg border bg-card p-4 shadow-sm xl:h-full xl:min-h-0 xl:overflow-hidden">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div><h2 className="text-lg font-semibold">逐图预览</h2>
-        <p className="text-sm text-muted-foreground">输入后按内容选位，拖动后按位置配色</p></div>
+        <p className="text-sm text-muted-foreground">{settings.markerKind === "tiled" ? "斜向平铺整张图片" : "输入后按内容选位，拖动后按位置配色"}</p></div>
       <Badge variant="secondary">像素仅在本地处理</Badge>
     </header>
     <div className="mt-4 flex min-h-[360px] flex-1 items-center justify-center overflow-hidden rounded-lg bg-[linear-gradient(45deg,rgba(0,0,0,.04)_25%,transparent_25%),linear-gradient(-45deg,rgba(0,0,0,.04)_25%,transparent_25%)] bg-[length:24px_24px] p-4 xl:min-h-0">
@@ -41,7 +42,7 @@ export function ImagePreview({
         isRecalculating={isRecalculating} isCalculatingColor={isCalculatingColor} />
         : <p className="max-w-sm text-center text-sm text-muted-foreground">上传图片后会分析低干扰区域并显示可见标记。</p>}
     </div>
-    {job ? <OverrideControls job={job} settings={settings} canRecalculate={settings.markerKind === "text"
+    {job ? <OverrideControls job={job} settings={settings} canRecalculate={settings.markerKind !== "stamp"
       ? Boolean(settings.markText.trim()) : Boolean(stamp)} isRecalculating={isRecalculating}
       isCalculatingColor={isCalculatingColor} autoMarkerColor={settings.autoMarkerColor}
       onRecalculate={onRecalculatePlacement} onRecalculateColor={onRecalculateColor}
@@ -98,10 +99,49 @@ function MarkerOverlay(props: Readonly<{
   onPointer: (event: React.PointerEvent<HTMLButtonElement>) => void
 }>) {
   if (props.job.outputUrl) return null
+  if (props.settings.markerKind === "tiled") {
+    return props.settings.markText.trim() ? <TiledOverlay {...props} /> : null
+  }
   if (props.settings.markerKind === "stamp") {
     return props.stamp ? <StampOverlay {...props} stamp={props.stamp} /> : null
   }
   return props.settings.markText.trim() ? <TextOverlay {...props} /> : null
+}
+
+function TiledOverlay(props: Parameters<typeof MarkerOverlay>[0]) {
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const { job, settings, marker } = props
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    let cancelled = false
+    let generation = 0
+    const render = async () => {
+      const currentGeneration = ++generation
+      const width = Math.max(1, Math.round(canvas.clientWidth * window.devicePixelRatio))
+      const height = Math.max(1, Math.round(canvas.clientHeight * window.devicePixelRatio))
+      canvas.width = width
+      canvas.height = height
+      const context = canvas.getContext("2d")
+      if (!context) return
+      context.scale(width / job.width, height / job.height)
+      try {
+        await drawTiledMarker(context, job.width, job.height, {
+          text: settings.markText, opacity: marker.opacity, scale: marker.scale,
+          font: settings.markerFont, fontWeight: settings.markerFontWeight,
+          color: settings.autoMarkerColor ? job.markerPlacement.color : settings.markerColor,
+        }, () => !cancelled && currentGeneration === generation)
+      } catch (error) {
+        if (!cancelled) console.error(error)
+      }
+    }
+    void render()
+    const observer = new ResizeObserver(() => { void render() })
+    observer.observe(canvas)
+    return () => { cancelled = true; observer.disconnect() }
+  }, [job.width, job.height, job.markerPlacement.color, settings.markText, settings.markerFont,
+    settings.markerFontWeight, settings.autoMarkerColor, settings.markerColor, marker.opacity, marker.scale])
+  return <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true" />
 }
 
 function StampOverlay(props: Parameters<typeof MarkerOverlay>[0] & { stamp: StampAsset }) {
@@ -192,7 +232,7 @@ function OverrideControls({
       display={`${Math.round(scale * 100)}%`} onChange={(value) => patch({ scale: value })} />
     <MiniSlider label="水印透明度" value={opacity} min={0.12} max={1}
       display={`${Math.round(opacity * 100)}%`} onChange={(value) => patch({ opacity: value })} />
-    <div className="flex gap-2 sm:justify-end">
+    {settings.markerKind !== "tiled" ? <div className="flex gap-2 sm:justify-end">
       <Button variant="outline" size="sm" disabled={!canRecalculate || isRecalculating}
         onClick={() => onRecalculate(job.id)}>
         <RefreshCw className={isRecalculating ? "size-4 animate-spin" : "size-4"} />按内容选位
@@ -202,7 +242,7 @@ function OverrideControls({
         onClick={() => onRecalculateColor(job.id)}>
         <RefreshCw className={isCalculatingColor ? "size-4 animate-spin" : "size-4"} />按位置配色
       </Button>
-    </div>
+    </div> : null}
   </div>
 }
 
